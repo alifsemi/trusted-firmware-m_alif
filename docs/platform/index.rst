@@ -7,6 +7,7 @@ TF-M Platforms
 .. toctree::
     :maxdepth: 2
 
+    Alif Semiconductor <alif/index>
     Arm <arm/index>
     ArmChina <armchina/index>
     Cypress <cypress/index>
