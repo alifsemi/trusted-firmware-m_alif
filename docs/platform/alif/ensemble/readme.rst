@@ -1,0 +1,167 @@
+Alif Ensemble
+=============
+
+Introduction
+------------
+
+The Alif Ensemble family of fusion processors combines Arm Cortex-A32 and
+Cortex-M55 cores, Ethos-U NPUs and on-chip MRAM. Each Cortex-M55 real-time
+subsystem (RTSS) implements the Armv8.1-M Security Extension.
+
+The following targets are supported:
+
++-------------------------------+-----------------------------------------+
+| Platform name                 | Core                                    |
++===============================+=========================================+
+| ``alif/ensemble/e8/rtss_he``  | Ensemble E8, RTSS-HE (Cortex-M55)       |
++-------------------------------+-----------------------------------------+
+
+The port supports isolation level 1 and the Platform, Internal Trusted
+Storage, Crypto, Protected Storage and Initial Attestation partitions. MCUboot
+is used as BL2 with the overwrite-only upgrade strategy.
+
+The code shared by the Ensemble targets is in
+``platform/ext/target/alif/ensemble/common``.
+
+.. warning::
+
+   The port is for development only:
+
+   - The images are signed with the TF-M development keys.
+   - The OTP memory is emulated in MRAM and provisioned with dummy data on
+     first boot. The hardware unique key, the initial attestation key, the
+     hash of the MCUboot public key and the security lifecycle reported in
+     attestation tokens all come from this emulation, not from the Secure
+     Enclave.
+   - The Crypto partition takes its entropy from a seed stored in MRAM.
+   - Debug access is controlled by the Secure Enclave, the
+     ``DEBUG_AUTHENTICATION`` option has no effect.
+   - The services of the Secure Enclave are not used.
+
+Memory layout
+-------------
+
+The RTSS-HE core uses the first 2 MB of MRAM, see
+``common/partition/flash_layout_common.h``:
+
++-------------+-------+-------------------------------------------+
+| Address     | Size  | Content                                   |
++=============+=======+===========================================+
+| 0x80000000  | 128K  | MCUboot (BL2)                             |
++-------------+-------+-------------------------------------------+
+| 0x80020000  | 320K  | Secure image primary slot                 |
++-------------+-------+-------------------------------------------+
+| 0x80070000  | 512K  | Non-secure image primary slot             |
++-------------+-------+-------------------------------------------+
+| 0x800F0000  | 64K   | Non-secure storage                        |
++-------------+-------+-------------------------------------------+
+| 0x80100000  | 320K  | Secure image secondary slot               |
++-------------+-------+-------------------------------------------+
+| 0x80150000  | 512K  | Non-secure image secondary slot           |
++-------------+-------+-------------------------------------------+
+| 0x801D0000  | 64K   | MCUboot scratch area (reserved)           |
++-------------+-------+-------------------------------------------+
+| 0x801E0000  | 64K   | Protected Storage                         |
++-------------+-------+-------------------------------------------+
+| 0x801F0000  | 48K   | Internal Trusted Storage                  |
++-------------+-------+-------------------------------------------+
+| 0x801FC000  | 16K   | OTP emulation and NV counters             |
++-------------+-------+-------------------------------------------+
+
+The non-secure image can only access its primary slot and the non-secure
+storage that follows it, so that one SAU region covers both. It is expected to
+write only the storage: if it overwrites its own primary slot, MCUboot does
+not boot it, as it verifies the primary slot on every boot.
+
+The scratch area is not used by the overwrite-only upgrade strategy, it is
+reserved so that the layout does not change if a swap strategy is used.
+
+The first 64K of the DTCM at 0x20000000 holds the secure data, the rest of the
+DTCM is non-secure.
+
+MRAM is written 16 bytes at a time and has no erase operation. The flash
+driver emulates 4K sectors and erases them by writing zeros, so the erased
+value is 0x00. The writable MRAM areas are mapped as Device memory by the MPU
+so that the writes reach the MRAM controller unmerged.
+
+The vector tables need a 2K alignment, so the image header is 0x800 bytes.
+
+Console
+-------
+
+TF-M and the non-secure image share the console UART of the E8 DevKit, at
+115200 baud 8N1:
+
+- RTSS-HE: UART2, RX on P1_0 and TX on P1_1
+
+The non-secure image can access this UART, so it can read and disturb the
+secure log output. The driver assumes that the UART clock is 100 MHz, the
+default clock configuration of the Secure Enclave.
+
+Building TF-M
+-------------
+
+Follow the :doc:`Building instructions </building/tfm_build_instruction>`
+with:
+
+.. code-block:: bash
+
+    cmake -S <TF-M base folder> -B build_spe \
+          -DTFM_PLATFORM=alif/ensemble/e8/rtss_he \
+          -DTFM_PARTITION_PLATFORM=ON \
+          -DTFM_PARTITION_INTERNAL_TRUSTED_STORAGE=ON \
+          -DTFM_PARTITION_CRYPTO=ON \
+          -DTFM_PARTITION_PROTECTED_STORAGE=ON \
+          -DTFM_PARTITION_INITIAL_ATTESTATION=ON
+    cmake --build build_spe -- install
+
+Only the GNU toolchain has been tested.
+
+The TF-M build also exports the files needed to build a non-secure
+application, such as the regression tests of tf-m-tests:
+
+.. code-block:: bash
+
+    cmake -S <tf-m-tests>/tests_reg/spe -B build_spe \
+          -DCONFIG_TFM_SOURCE_PATH=<TF-M base folder> \
+          -DTFM_PLATFORM=alif/ensemble/e8/rtss_he \
+          -DTEST_S=ON -DTEST_NS=ON
+    cmake --build build_spe -- install
+
+    cmake -S <tf-m-tests>/tests_reg -B build_test \
+          -DCONFIG_SPE_PATH=<absolute path to build_spe>/api_ns \
+          -DTFM_TOOLCHAIN_FILE=<absolute path to build_spe>/api_ns/cmake/toolchain_ns_GNUARM.cmake
+    cmake --build build_test
+
+``build_test/tfm_s_ns_signed.bin`` holds the signed secure and non-secure
+images, one after the other, and is programmed at offset 0x020000.
+
+Programming
+-----------
+
+Program the images with the Alif Security Toolkit, with MCUboot as the boot
+image of the RTSS-HE core:
+
+- ``bl2.bin`` at 0x80000000
+- the signed secure image at 0x80020000
+- the signed non-secure image at 0x80070000
+
+MCUboot provisions its public key, and TF-M the OTP data, on first boot only.
+To provision the board again, for example after changing the signing keys,
+write zeros to the 16K OTP emulation area at 0x801FC000.
+
+Firmware update
+---------------
+
+An update image is programmed in the secondary slot of its image with the
+Alif Security Toolkit: the non-secure image cannot write the secondary slots,
+and the Firmware Update partition is not supported. The image must be signed
+with ``--align 16 --pad --erased-val 0 --overwrite-only``. On the next
+boot MCUboot verifies it and copies it over the primary slot. There is no
+revert with the overwrite-only strategy.
+
+--------------
+
+*Copyright (c) 2026 Analog Devices, Inc.*
+
+*SPDX-License-Identifier: BSD-3-Clause*
