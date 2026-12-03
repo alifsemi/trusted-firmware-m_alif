@@ -15,6 +15,8 @@ The following targets are supported:
 +===============================+=========================================+
 | ``alif/ensemble/e8/rtss_he``  | Ensemble E8, RTSS-HE (Cortex-M55)       |
 +-------------------------------+-----------------------------------------+
+| ``alif/ensemble/e8/rtss_hp``  | Ensemble E8, RTSS-HP (Cortex-M55)       |
++-------------------------------+-----------------------------------------+
 
 The port supports isolation level 1 and the Platform, Internal Trusted
 Storage, Crypto, Protected Storage and Initial Attestation partitions. MCUboot
@@ -41,31 +43,32 @@ The code shared by the Ensemble targets is in
 Memory layout
 -------------
 
-The RTSS-HE core uses the first 2 MB of MRAM, see
-``common/partition/flash_layout_common.h``:
+Each core uses its own 2 MB region of MRAM: the RTSS-HE core the region at
+0x80000000 and the RTSS-HP core the region at 0x80200000. Both regions have
+the same layout, see ``common/partition/flash_layout_common.h``:
 
 +-------------+-------+-------------------------------------------+
-| Address     | Size  | Content                                   |
+| Offset      | Size  | Content                                   |
 +=============+=======+===========================================+
-| 0x80000000  | 128K  | MCUboot (BL2)                             |
+| 0x000000    | 128K  | MCUboot (BL2)                             |
 +-------------+-------+-------------------------------------------+
-| 0x80020000  | 320K  | Secure image primary slot                 |
+| 0x020000    | 320K  | Secure image primary slot                 |
 +-------------+-------+-------------------------------------------+
-| 0x80070000  | 512K  | Non-secure image primary slot             |
+| 0x070000    | 512K  | Non-secure image primary slot             |
 +-------------+-------+-------------------------------------------+
-| 0x800F0000  | 64K   | Non-secure storage                        |
+| 0x0F0000    | 64K   | Non-secure storage                        |
 +-------------+-------+-------------------------------------------+
-| 0x80100000  | 320K  | Secure image secondary slot               |
+| 0x100000    | 320K  | Secure image secondary slot               |
 +-------------+-------+-------------------------------------------+
-| 0x80150000  | 512K  | Non-secure image secondary slot           |
+| 0x150000    | 512K  | Non-secure image secondary slot           |
 +-------------+-------+-------------------------------------------+
-| 0x801D0000  | 64K   | MCUboot scratch area (reserved)           |
+| 0x1D0000    | 64K   | MCUboot scratch area (reserved)           |
 +-------------+-------+-------------------------------------------+
-| 0x801E0000  | 64K   | Protected Storage                         |
+| 0x1E0000    | 64K   | Protected Storage                         |
 +-------------+-------+-------------------------------------------+
-| 0x801F0000  | 48K   | Internal Trusted Storage                  |
+| 0x1F0000    | 48K   | Internal Trusted Storage                  |
 +-------------+-------+-------------------------------------------+
-| 0x801FC000  | 16K   | OTP emulation and NV counters             |
+| 0x1FC000    | 16K   | OTP emulation and NV counters             |
 +-------------+-------+-------------------------------------------+
 
 The non-secure image can only access its primary slot and the non-secure
@@ -77,7 +80,7 @@ The scratch area is not used by the overwrite-only upgrade strategy, it is
 reserved so that the layout does not change if a swap strategy is used.
 
 The first 64K of the DTCM at 0x20000000 holds the secure data, the rest of the
-DTCM is non-secure.
+DTCM (256K on RTSS-HE, 1M on RTSS-HP) is non-secure.
 
 MRAM is written 16 bytes at a time and has no erase operation. The flash
 driver emulates 4K sectors and erases them by writing zeros, so the erased
@@ -93,6 +96,7 @@ TF-M and the non-secure image share the console UART of the E8 DevKit, at
 115200 baud 8N1:
 
 - RTSS-HE: UART2, RX on P1_0 and TX on P1_1
+- RTSS-HP: UART4, RX on P12_1 and TX on P12_2
 
 The non-secure image can access this UART, so it can read and disturb the
 secure log output. The driver assumes that the UART clock is 100 MHz, the
@@ -102,7 +106,7 @@ Building TF-M
 -------------
 
 Follow the :doc:`Building instructions </building/tfm_build_instruction>`
-with:
+with, for the RTSS-HE core:
 
 .. code-block:: bash
 
@@ -139,16 +143,16 @@ images, one after the other, and is programmed at offset 0x020000.
 Programming
 -----------
 
-Program the images with the Alif Security Toolkit, with MCUboot as the boot
-image of the RTSS-HE core:
+Program the images with the Alif Security Toolkit in the MRAM region of the
+core, with MCUboot as the boot image of the core:
 
-- ``bl2.bin`` at 0x80000000
-- the signed secure image at 0x80020000
-- the signed non-secure image at 0x80070000
+- ``bl2.bin`` at offset 0x000000 (0x80000000 on RTSS-HE, 0x80200000 on RTSS-HP)
+- the signed secure image at offset 0x020000
+- the signed non-secure image at offset 0x070000
 
 MCUboot provisions its public key, and TF-M the OTP data, on first boot only.
-To provision the board again, for example after changing the signing keys,
-write zeros to the 16K OTP emulation area at 0x801FC000.
+To provision the core again, for example after changing the signing keys,
+write zeros to its 16K OTP emulation area at offset 0x1FC000.
 
 Firmware update
 ---------------
